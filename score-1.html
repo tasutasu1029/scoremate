@@ -1946,8 +1946,13 @@ $("statusBtn").onclick = () => { panelOpen = !panelOpen; render(); };
 $("bpmBtn").onclick = () => { tab = "tempo"; panelOpen = true; render(); };
 $("btnClick").onclick = () => { S.click = !S.click; changed(false); };
 $("btnSkip").onclick = skipRest;
-$("btnPlay").onclick = () => { if (P.playing) stop(); else play(); };
-document.addEventListener("visibilitychange", () => { if (document.hidden && P.playing) stop(); });
+// 途中で止めたら、その小節を次の開始位置にする（区間を指定しているときは区間の頭のまま）
+function stopHere() {
+  if (!S.useRange && P.cur && P.cur.measure != null) startMeasure = P.cur.measure;
+  stop();
+}
+$("btnPlay").onclick = () => { if (P.playing) stopHere(); else play(); };
+document.addEventListener("visibilitychange", () => { if (document.hidden && P.playing) stopHere(); });
 
 $("title").textContent = SCORE.title;
 $("subtitle").textContent = [inst[0], `${TOTAL_BARS}小節`, SCORE.composer].filter(Boolean).join(" · ");
