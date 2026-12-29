@@ -43,7 +43,7 @@
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
   font-family: ui-rounded, "SF Pro Rounded", "Hiragino Maru Gothic ProN", "Hiragino Sans", system-ui, sans-serif; }
-button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; padding: 0; }
+button { touch-action: manipulation; font: inherit; color: inherit; border: 0; background: none; cursor: pointer; padding: 0; }
 .app { display: flex; flex-direction: column; height: 100%; width: 100%; max-width: 1100px; margin: 0 auto; }
 
 header { display: flex; align-items: center; gap: 8px; padding: calc(env(safe-area-inset-top) + 6px) 12px 6px; background: var(--bg); flex: none; }
@@ -70,7 +70,7 @@ header .sub { font-size: 11px; color: var(--ink2); font-weight: 600; white-space
 
 main { flex: 1; min-height: 0; min-width: 0; overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch; background: var(--paper); position: relative; }
 #score { padding: 6px 4px 40px; color: var(--scoreInk); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; transform-origin: 0 0; }
-#score svg { display: block; }
+#score svg { display: block; pointer-events: none; } /* タップは #score で位置から判定する */
 /* 再生中の小節・区間・始める位置・いま鳴っている音 */
 #score .hl-play { fill: var(--playFill); fill-opacity: var(--playFillOp); }
 #score .hl-you { fill: var(--warm); fill-opacity: .16; }
@@ -218,13 +218,13 @@ input[type=range]::-moz-range-thumb { width: 26px; height: 26px; border: 0; bord
   </div>
   <div class="handle" id="handle" role="separator" aria-label="写真の高さを調整"><span></span></div>
   <main id="main">
-    <button class="skip" id="btnSkip" hidden aria-label="休みを飛ばす">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l8 7-8 7"/><path d="M18 5v14"/></svg>
-      <span><b>休みを飛ばす</b><small id="skipLeft"></small></span>
-    </button>
     <div class="banner"><span id="banner"></span></div>
     <div id="score"></div>
   </main>
+  <button class="skip" id="btnSkip" hidden aria-label="休みを飛ばす">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l8 7-8 7"/><path d="M18 5v14"/></svg>
+    <span><b>休みを飛ばす</b><small id="skipLeft"></small></span>
+  </button>
   <div class="dock">
     <div class="transport">
       <button class="status" id="statusBtn">
@@ -1086,6 +1086,7 @@ function play() {
   P.playing = true;
   P.timer = setInterval(pump, 25);
   pump();
+  P.shown = null; followPause = 0;
   P.raf = requestAnimationFrame(frame);
   try { if ("wakeLock" in navigator) navigator.wakeLock.request("screen").then(l => P.lock = l).catch(() => {}); } catch (e) {}
   render();
@@ -1172,7 +1173,9 @@ function frame() {
   };
   highlight(P.cur.measure, P.cur.role === "you", cue);
   P.skip = restSkipInfo(pass);
-  render();
+  // 表示が変わるときだけ描き直す
+  const shown = [P.cur.measure, P.cur.role, P.cur.loop, P.cur.bpm, P.skip ? P.skip.bars : 0].join();
+  if (shown !== P.shown) { P.shown = shown; render(); }
   P.raf = requestAnimationFrame(frame);
 }
 
@@ -1280,7 +1283,9 @@ function drawStatic() {
   layer.insertBefore(g, layer.firstChild);
 }
 // 再生中の小節の段を、画面の上から 30% の位置へ
+let followPause = 0;
 function scrollToMeasure(mi) {
+  if (Date.now() < followPause) return;
   const b = staffBoxes[mi];
   if (!b) return;
   const st = document.querySelector(`#score .abcjs-staff.abcjs-l${b.line}`);
@@ -1362,10 +1367,6 @@ function renderScore() {
       add_classes: true, staffwidth: (width - 20) / scale, scale,
       ...(PAPER_SYSTEMS ? {} : { wrap: { minSpacing: 1.6, maxSpacing: 2.6, preferredMeasuresPerLine: Math.max(1, Math.round((width < 600 ? 3 : 4) / ZOOM)) } }),
       paddingleft: 6, paddingright: 6, paddingtop: 10, paddingbottom: 20,
-      clickListener: (abcElem, tuneNumber, classes) => {
-        const mm = /abcjs-mm(\d+)/.exec(classes || "");
-        if (mm) onBarTap(+mm[1] - MM_OFFSET);
-      },
     });
   try {
     visual = draw();
@@ -1391,14 +1392,14 @@ function renderScore() {
   prepareLayer();
   lastHl = undefined; lastCue = undefined; noteEl = null;
   drawStatic();
-  // 小節以外の場所のタップ
-  el.querySelectorAll("svg").forEach(svg => svg.addEventListener("click", ev => {
-    if (ev.target.closest("[class*='abcjs-mm']")) return;
-    const mi = measureAt(ev.clientX, ev.clientY);
-    if (mi >= 0) onBarTap(mi);
-  }));
 }
 
+(function pauseFollow() {
+  const main = $("main"), hold = () => { followPause = Date.now() + 4000; };
+  ["touchstart", "touchmove", "wheel"].forEach(t => main.addEventListener(t, hold, { passive: true }));
+  // 指を離したあとの慣性スクロールの間も待つ
+  main.addEventListener("scroll", () => { if (Date.now() < followPause) hold(); }, { passive: true });
+})();
 // タップ：その小節から（再生中ならそこから再生し直す）／長押し：小節のメニュー
 let suppressTap = 0;
 function onBarTap(mi) {
@@ -1444,7 +1445,7 @@ function showActions(title, items) {
   $("acts").classList.add("show");
 }
 $("actsCancel").onclick = () => $("acts").classList.remove("show");
-$("acts").onclick = e => { if (e.target.id === "acts") $("acts").classList.remove("show"); };
+$("acts").onclick = e => { if (e.target.id === "acts" && Date.now() >= suppressTap) $("acts").classList.remove("show"); };
 function barActions(mi) {
   showActions(barTitle(mi), [
     ["play", "ここから再生", () => playFrom(mi)],
@@ -1459,26 +1460,42 @@ function measureAt(x, y) {
   if (!svg) return -1;
   const pt = svg.createSVGPoint(); pt.x = x; pt.y = y;
   const p = pt.matrixTransform(svg.getScreenCTM().inverse());
-  for (let i = 0; i < N; i++) { const b = staffBoxes[i]; if (b && p.x >= b.x - 2 && p.x <= b.r + 2 && p.y >= b.y - 20 && p.y <= b.b + 20) return i; }
-  return -1;
+  // 段と段の間では、五線に近いほうの段を選ぶ
+  let best = -1, bestD = Infinity;
+  for (let i = 0; i < N; i++) {
+    const b = staffBoxes[i];
+    if (!b || p.x < b.x - 2 || p.x > b.r + 2 || p.y < b.y - 20 || p.y > b.b + 20) continue;
+    const d = Math.abs(p.y - (b.top + b.sp * 2));
+    if (d < bestD) { best = i; bestD = d; }
+  }
+  return best;
 }
 (function longPress() {
-  let timer = 0, sx = 0, sy = 0;
+  let timer = 0, sx = 0, sy = 0, tapping = false, held = false;
   const score = $("score");
   score.addEventListener("pointerdown", e => {
-    if (!e.isPrimary) return;
-    sx = e.clientX; sy = e.clientY;
+    if (!e.isPrimary || (e.button || 0) > 0) { tapping = false; clearTimeout(timer); return; }
+    sx = e.clientX; sy = e.clientY; tapping = true; held = false;
     clearTimeout(timer);
     timer = setTimeout(() => {
       const mi = measureAt(sx, sy);
       if (mi < 0) return;
-      suppressTap = Date.now() + 700;
+      tapping = false; held = true; suppressTap = Date.now() + 700;
       try { navigator.vibrate && navigator.vibrate(10); } catch (err) {}
       barActions(mi);
     }, 480);
   });
-  score.addEventListener("pointermove", e => { if (Math.hypot(e.clientX - sx, e.clientY - sy) > 10) clearTimeout(timer); });
-  ["pointerup", "pointercancel", "pointerleave"].forEach(t => score.addEventListener(t, () => clearTimeout(timer)));
+  score.addEventListener("pointermove", e => { if (Math.hypot(e.clientX - sx, e.clientY - sy) > 10) { tapping = false; clearTimeout(timer); } });
+  ["pointercancel", "pointerleave"].forEach(t => score.addEventListener(t, () => { tapping = false; clearTimeout(timer); }));
+  score.addEventListener("pointerup", e => {
+    clearTimeout(timer);
+    // 長押しの指を離したときに、開いたメニューが閉じないようにする
+    if (held) { held = false; suppressTap = Date.now() + 400; return; }
+    if (!tapping || !e.isPrimary) return;
+    tapping = false;
+    const mi = measureAt(sx, sy);
+    if (mi >= 0) { followPause = 0; onBarTap(mi); }
+  });
   score.addEventListener("contextmenu", e => e.preventDefault());
 })();
 // 区間を変える（再生中は区間の頭からやり直す）
@@ -1493,6 +1510,7 @@ function setRange(a, b) {
 // 押し続けると繰り返す（0.4 秒後から 0.12 秒ごと）。押している間の組み直しは、指を離したときにまとめて行う
 let holdTimer = 0, holding = false, holdPending = false;
 function holdable(btn, fn) {
+  btn.dataset.hold = "1";
   btn.addEventListener("pointerdown", e => {
     if ((e.button || 0) > 0 || btn.disabled) return;
     e.preventDefault();
@@ -1512,6 +1530,26 @@ function stopHold() {
   if (holdPending) { holdPending = false; changed(true); }
 }
 ["pointerup", "pointercancel", "blur"].forEach(t => window.addEventListener(t, stopHold));
+
+// iPad の Safari は、タップ中に画面が変わるとクリックを取り消すことがある。
+// 再生中も確実に効くように、指を離した時点で自分でボタンを押す
+(function reliableTap() {
+  let btn = null, x = 0, y = 0;
+  const clear = () => { btn = null; };
+  document.addEventListener("touchstart", e => {
+    const b = e.touches.length === 1 && e.target.closest ? e.target.closest("button") : null;
+    btn = b && !b.dataset.hold && !b.disabled ? b : null;
+    if (btn) { x = e.touches[0].clientX; y = e.touches[0].clientY; }
+  }, { passive: true });
+  document.addEventListener("touchmove", e => { if (btn && Math.hypot(e.touches[0].clientX - x, e.touches[0].clientY - y) > 12) btn = null; }, { passive: true });
+  document.addEventListener("touchcancel", clear);
+  document.addEventListener("touchend", e => {
+    const b = btn; btn = null;
+    if (!b || !b.isConnected || !e.cancelable) return;
+    e.preventDefault();
+    b.click();
+  }, { passive: false });
+})();
 
 // 設定が変わったとき（再生中は今の小節から組み直す）
 function changed(structural) {
@@ -1707,15 +1745,18 @@ function soundTab(body) {
   ));
 }
 
+// 中身が変わったときだけ書き換える。毎回作り直すと、押している途中のボタンが消えてタップが効かなくなる
+function setHTML(node, html) { if (node._html !== html) { node._html = html; node.innerHTML = html; } }
+function setText(node, text) { if (node.textContent !== text) node.textContent = text; }
 function render() {
   // タブ
   const tabs = $("tabs");
-  tabs.innerHTML = "";
-  [["tempo", "テンポ"], ["range", "区間"], ["sound", "音"]].forEach(([k, l]) => {
-    const b = el("button", k === tab ? "on" : "", l); b.onclick = () => { tab = k; render(); }; tabs.appendChild(b);
+  if (!tabs.children.length) [["tempo", "テンポ"], ["range", "区間"], ["sound", "音"]].forEach(([k, l]) => {
+    const b = el("button", "", l); b.dataset.tab = k; b.onclick = () => { tab = k; render(); }; tabs.appendChild(b);
   });
+  for (const b of tabs.children) b.classList.toggle("on", b.dataset.tab === tab);
   $("panel").classList.toggle("show", panelOpen);
-  $("chev").innerHTML = panelOpen ? CHEV_DOWN : CHEV_UP;
+  setHTML($("chev"), panelOpen ? CHEV_DOWN : CHEV_UP);
   // 再生中はタブの中身を作り直さない（テンポ表示だけ更新）
   const body = $("tabBody");
   const sig = JSON.stringify([tab, S, startMeasure, P.playing, timbreOpen]);
@@ -1746,12 +1787,12 @@ function render() {
     if (S.stepUp) parts.push("テンポアップ");
     s2 = parts.join(" · ") || "停止中";
   }
-  $("s1").textContent = s1; $("s2").textContent = s2; $("s2").classList.toggle("playing", !!P.playing);
-  $("bpm").textContent = `♩=${playing ? P.cur.bpm : practiceBPM()}`;
-  $("bpmSub").textContent = !isFixed() && S.tempoPercent !== 100 && !P.playing ? `${S.tempoPercent}%` : (S.stepUp ? `→♩=${S.stepTarget}` : "");
+  setText($("s1"), s1); setText($("s2"), s2); $("s2").classList.toggle("playing", !!P.playing);
+  setText($("bpm"), `♩=${playing ? P.cur.bpm : practiceBPM()}`);
+  setText($("bpmSub"), !isFixed() && S.tempoPercent !== 100 && !P.playing ? `${S.tempoPercent}%` : (S.stepUp ? `→♩=${S.stepTarget}` : ""));
   $("btnClick").classList.toggle("on", S.click);
   $("btnPlay").classList.toggle("on", P.playing);
-  $("btnPlay").innerHTML = svgIcon(P.playing ? "stop" : "play");
+  setHTML($("btnPlay"), svgIcon(P.playing ? "stop" : "play"));
   // カウント中のバナー
   const bn = $("banner");
   const text = P.playing && P.cur && P.cur.role === "count" ? "カウント" : null;
@@ -1759,7 +1800,7 @@ function render() {
   const sk = $("btnSkip"), show = !!(P.playing && P.skip);
   if (sk.hidden === show) sk.hidden = !show;
   if (show) {
-    $("skipLeft").textContent = `あと${P.skip.bars}小節`;
+    setText($("skipLeft"), `あと${P.skip.bars}小節`);
     const tr = document.querySelector(".transport").getBoundingClientRect();
     sk.style.right = (window.innerWidth - tr.right + 12) + "px";
     sk.style.bottom = (window.innerHeight - tr.top + 12) + "px";
@@ -1918,7 +1959,7 @@ if (typeof ABCJS === "undefined") {
 } else {
   renderScore();
   let rw = 0;
-  window.addEventListener("resize", () => { clearTimeout(rw); rw = setTimeout(() => { fitPhoto(); renderScore(); rehighlight(); }, 250); });
+  window.addEventListener("resize", () => { clearTimeout(rw); rw = setTimeout(() => { fitPhoto(); renderScore(); rehighlight(); render(); }, 250); });
 }
 </script>
 </body>

@@ -1,5 +1,5 @@
 // スコアメイト（iPad 版）: オフラインでも開けるようにファイルを端末に保存しておく
-const VERSION = "5098c6e10f6d";
+const VERSION = "1fa1a693a3f7";
 const CACHE = "scoremate-" + VERSION;
 const FILES = ["./", "index.html", "sitelib.js", "manifest.webmanifest", "icon-180.png", "icon-512.png", "score-1.html", "score-2.html", "score-3.html", "score-4.html"];
 const CDN = "https://cdn.jsdelivr.net/npm/abcjs@6.4.4/dist/abcjs-basic-min.js";
